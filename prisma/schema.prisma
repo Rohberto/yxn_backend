@@ -1,0 +1,184 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+     url      = env("DATABASE_URL")
+}
+
+// User model - both guest and registered users
+model User {
+  id            String    @id @default(uuid())
+  username      String    @unique
+  email         String?   @unique
+  password      String?   // null for guest users
+  isGuest       Boolean   @default(true)
+  coins         Int       @default(0)
+
+  // Email verification
+  isEmailVerified Boolean @default(false)
+  verificationToken String? @unique
+  verificationTokenExpiry DateTime?
+  
+  // Referral system
+  referralCode  String    @unique @default(uuid())
+  referredBy    String?
+  referrer      User?     @relation("Referrals", fields: [referredBy], references: [id])
+  referrals     User[]    @relation("Referrals")
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  tournaments   TournamentPlayer[]
+  transactions  Transaction[]
+  votes         Vote[]
+}
+
+// Tournament model
+model Tournament {
+  id              String    @id @default(uuid())
+  name            String
+  entryFee        Int       // in coins
+  prizePool       Int
+  maxPlayers      Int
+  minPlayers      Int       @default(5)
+  status          TournamentStatus @default(WAITING)
+  currentRound    Int       @default(1)
+  
+  createdBy       String?   // null for public tournaments
+  isPrivate       Boolean   @default(false)
+  roomCode        String?   @unique
+  
+  // Auto-start timer
+  autoStartAt     DateTime? // When tournament should auto-start
+  waitingTime     Int       @default(300) // Seconds to wait before starting (default 2 minutes)
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  startedAt       DateTime?
+  endedAt         DateTime?
+  
+  // Relations
+  players         TournamentPlayer[]
+  rounds          Round[]
+  winners         Winner[]
+}
+
+enum TournamentStatus {
+  WAITING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+// Tournament Players - join table with game state
+model TournamentPlayer {
+  id              String    @id @default(uuid())
+  tournamentId    String
+  userId          String
+  
+  totalPoints     Int       @default(0)
+  isEliminated    Boolean   @default(false)
+  placement       Int?      // final ranking
+  prizeWon        Int       @default(0)
+  
+  joinedAt        DateTime  @default(now())
+  
+  // Relations
+  tournament      Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  votes           Vote[]
+  
+  @@unique([tournamentId, userId])
+}
+
+// Round model - each tournament has multiple rounds
+model Round {
+  id              String    @id @default(uuid())
+  tournamentId    String
+  roundNumber     Int
+  playNumber      Int       // 1, 2, or 3 (each round has 3 plays)
+  
+  status          RoundStatus @default(VOTING)
+  startedAt       DateTime  @default(now())
+  endedAt         DateTime?
+  
+  yesCount        Int       @default(0)
+  noCount         Int       @default(0)
+  
+  // Relations
+  tournament      Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  votes           Vote[]
+  
+  @@unique([tournamentId, roundNumber, playNumber])
+}
+
+enum RoundStatus {
+  VOTING
+  COMPLETED
+}
+
+// Vote model - each player's vote per play
+model Vote {
+  id              String    @id @default(uuid())
+  roundId         String
+  playerId        String
+  userId          String
+  
+  vote            VoteChoice?  // null if didn't vote in time
+  votedAt         DateTime?
+  points          Int       @default(0) // 1 if in minority, 0 otherwise
+  
+  // Relations
+  round           Round              @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  player          TournamentPlayer   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([roundId, playerId])
+}
+
+enum VoteChoice {
+  YES
+  NO
+}
+
+// Winners - top 3 for each tournament
+model Winner {
+  id              String    @id @default(uuid())
+  tournamentId    String
+  userId          String
+  placement       Int       // 1, 2, or 3
+  prize           Int
+  
+  createdAt       DateTime  @default(now())
+  
+  // Relations
+  tournament      Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+}
+
+// Transaction model - all coin movements
+model Transaction {
+  id              String    @id @default(uuid())
+  userId          String
+  type            TransactionType
+  amount          Int
+  description     String
+  
+  // For tournament-related transactions
+  tournamentId    String?
+  
+  createdAt       DateTime  @default(now())
+  
+  // Relations
+  user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum TransactionType {
+  PURCHASE        // User bought coins
+  ENTRY_FEE       // Paid to join tournament
+  PRIZE_WON       // Won from tournament
+  REFERRAL_BONUS  // Bonus from referral
+  ADMIN_CREDIT    // Manual credit by admin
+}
